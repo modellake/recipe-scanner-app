@@ -378,6 +378,11 @@ html, body {
   font-size: 14px;
 }
 
+.input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
 .input[readonly] {
   background: var(--surface-alt);
   color: var(--ink-muted);
