@@ -72,6 +72,10 @@ function getFileResource() {
   if (Array.isArray(resources) && resources.length > 0) {
     return typeof resources[0] === 'string' ? resources[0] : (resources[0]?.resource || 'files')
   }
+  if (resources && typeof resources === 'object') {
+    const keys = Object.keys(resources)
+    if (keys.length > 0) return keys[0]
+  }
   return 'files'
 }
 
@@ -106,10 +110,23 @@ function setBusy(next) {
   $('recipeSubmitBtn').disabled = next
 }
 
-function applyTheme(theme) {
+function isDarkActive() {
+  const explicit = document.documentElement.dataset.theme
+  if (explicit === 'dark') return true
+  if (explicit === 'light') return false
+  return matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+function syncThemeToggleLabel() {
+  $('themeToggle').textContent = isDarkActive() ? 'Light' : 'Dark'
+}
+
+function applyTheme(theme, { persist = true } = {}) {
   document.documentElement.dataset.theme = theme
-  $('themeToggle').textContent = theme === 'dark' ? 'Light' : 'Dark'
-  try { localStorage.setItem('mise-theme', theme) } catch {}
+  syncThemeToggleLabel()
+  if (persist) {
+    try { localStorage.setItem('mise-theme', theme) } catch {}
+  }
 }
 
 function visibleRows() {
@@ -416,6 +433,9 @@ function setSelectedFile(file) {
   $('scanPreview').hidden = false
   $('scanQuickRow').hidden = true
   setBanner('')
+  if (matchMedia('(max-width: 960px)').matches) {
+    $('scanPreview').scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
 }
 
 function clearSelectedFile() {
@@ -782,8 +802,10 @@ function switchTab(nextTab) {
 
 function wireEvents() {
   const savedTheme = (() => { try { return localStorage.getItem('mise-theme') } catch { return null } })()
-  applyTheme(savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-  $('themeToggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
+  if (savedTheme === 'light' || savedTheme === 'dark') applyTheme(savedTheme, { persist: false })
+  else syncThemeToggleLabel()
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', syncThemeToggleLabel)
+  $('themeToggle').onclick = () => applyTheme(isDarkActive() ? 'light' : 'dark')
 
   updateAuthUi()
   renderAll()
