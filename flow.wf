@@ -43,7 +43,8 @@ let scan_recipe = command(
   rateLimit: {per: visitor, max: 10, every: minute}
 ) do
   let extracted = input |> ai(
-    instruction: "Read the recipe shown in the attached cookbook page, handwritten card, or screenshot. Extract a clean title, pick the closest cuisine category, estimate integer servings (1-50, default 4 if unstated), prep_minutes (integer >= 0), cook_minutes (integer >= 0), ingredients as plain text with one ingredient per line (preserving exact quantities and units, no bullet characters), steps as plain text with one concise numbered-free step per line, and a brief source_note under 200 characters (preserving the user's source_note if provided). Never invent unreadable lines; summarize honestly if part of the page is cropped.",
+    instruction: "Read the recipe shown in the attached cookbook page, handwritten card, or screenshot. Extract a clean title, pick the closest cuisine category, estimate integer servings (1-50, default 4 if unstated), prep_minutes (integer >= 0), cook_minutes (integer >= 0), ingredients as plain text with one ingredient per line (preserving exact quantities and units, no bullet characters), and steps as plain text with one concise step per line without leading numbers. Never invent unreadable lines; summarize honestly if part of the page is cropped.",
+    attachment: photo,
     outputs: {
       title: text(),
       cuisine: enum(options: ["Everyday", "Baking", "Pasta & Grains", "Soups & Stews", "Salads & Veg", "Seafood", "Meat & Poultry", "Dessert", "Drinks", "Other"]),
@@ -51,8 +52,7 @@ let scan_recipe = command(
       prep_minutes: number(),
       cook_minutes: number(),
       ingredients: text(),
-      steps: text(),
-      source_note: text()
+      steps: text()
     }
   )
   let saved = insert(table: recipes, set: {
@@ -63,7 +63,7 @@ let scan_recipe = command(
     cook_minutes: extracted.cook_minutes,
     ingredients: extracted.ingredients,
     steps: extracted.steps,
-    source_note: extracted.source_note,
+    source_note: input.source_note,
     photo: input.photo,
     is_public: input.is_public
   })
@@ -162,11 +162,11 @@ let delete_recipe = command(
 end
 
 let my_recipes = view(name: "my-recipes", access: {read: signedIn}) do
-  recipes |> sort(by: [{column: createdAt, direction: desc}]) |> select(columns: [id, title, cuisine, servings, prep_minutes, cook_minutes, ingredients, steps, source_note, photo, is_public, createdAt])
+  recipes |> sort(by: [{column: createdAt, direction: desc}]) |> select(columns: [title, cuisine, servings, prep_minutes, cook_minutes, ingredients, steps, source_note, photo, is_public])
 end
 
 let public_recipes = view(name: "public-recipes", access: {read: public}) do
-  recipes |> filter(where: is_public == true) |> sort(by: [{column: createdAt, direction: desc}]) |> select(columns: [id, title, cuisine, servings, prep_minutes, cook_minutes, ingredients, steps, source_note, photo, createdAt])
+  recipes |> filter(where: is_public == true) |> sort(by: [{column: createdAt, direction: desc}]) |> select(columns: [title, cuisine, servings, prep_minutes, cook_minutes, ingredients, steps, source_note, photo])
 end
 
 scenario(name: "scan-and-member-isolation") do
@@ -177,8 +177,7 @@ scenario(name: "scan-and-member-isolation") do
     prep_minutes: 35,
     cook_minutes: 14,
     ingredients: "250 ml whole milk\n100 g unsalted butter\n500 g bread flour\n2 tsp freshly ground cardamom",
-    steps: "Warm the milk and melt the butter until lukewarm.\nKnead in flour and cardamom for 8 minutes until elastic.\nBake at 220 C for 14 minutes until golden.",
-    source_note: "Scanned from Stockholm bakery notebook"
+    steps: "Warm the milk and melt the butter until lukewarm.\nKnead in flour and cardamom for 8 minutes until elastic.\nBake at 220 C for 14 minutes until golden."
   })
   let scanned = call(command: scan_recipe, as: signedIn(user: "alice@example.test"), inputs: {
     photo: {fixture: "photo.png"},
@@ -203,7 +202,7 @@ scenario(name: "scan-and-member-isolation") do
   expect(aliceList.total == 2)
   let bobList = read(view: my_recipes, as: signedIn(user: "bob@example.test"))
   expect(bobList.total == 0)
-  let publicList = read(view: public_recipes)
+  let publicList = read(view: public_recipes, as: anonymous)
   expect(publicList.total == 1)
   expectRefusal(status: 403, code: "wrong_owner") do
     call(command: delete_recipe, as: signedIn(user: "bob@example.test"), inputs: {recordId: scanned.recordId})
