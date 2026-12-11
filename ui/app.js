@@ -713,7 +713,7 @@ async function init() {
     if (!id || !state.user) return
     $('deleteConfirmBtn').disabled = true
     try {
-      await client.command('delete-recipe').execute({ recordId: id }, { idempotencyKey: crypto.randomUUID() })
+      await client.command('delete-recipe').execute({}, { recordId: id, idempotencyKey: crypto.randomUUID() })
       $('deleteDialog').close()
       state.myRows = state.myRows.filter((r) => recordIdOf(r) !== id)
       state.selectedId = state.myRows[0] ? recordIdOf(state.myRows[0]) : SAMPLE_RECIPE.id
@@ -754,10 +754,10 @@ async function init() {
     try {
       let result
       if (state.editingId) {
-        result = await client.command('update-recipe').execute({
+        result = await client.command('update-recipe').execute(payload, {
           recordId: state.editingId,
-          ...payload,
-        }, { idempotencyKey: crypto.randomUUID() })
+          idempotencyKey: crypto.randomUUID(),
+        })
       } else {
         result = await client.command('create-recipe').execute(payload, { idempotencyKey: crypto.randomUUID() })
       }
