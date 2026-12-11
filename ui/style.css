@@ -25,7 +25,6 @@
   --focus: #1d5fa7;
   --font-serif: 'Iowan Old Style', Charter, Georgia, 'Times New Roman', serif;
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-pill: 999px;
@@ -722,7 +721,8 @@ html, body {
   border: 1px solid var(--rule-strong);
   background: var(--surface-alt);
   color: var(--ink);
-  font: 600 12px/1.3 var(--font-mono);
+  font: 600 12.5px/1.3 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -757,7 +757,7 @@ html, body {
 }
 
 .active-timer-clock {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
