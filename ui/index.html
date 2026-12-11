@@ -27,12 +27,13 @@
   </header>
 
   <div class="banner" id="statusBanner" role="status" aria-live="polite" hidden></div>
+  <div class="sr-only" id="timerAnnounce" role="status" aria-live="polite"></div>
 
   <main class="shell">
     <aside class="index-pane" aria-label="Recipe index">
       <div class="scan-card">
         <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Choose a cookbook page photo to scan">
-          <input id="photoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <input id="photoInput" type="file" accept="image/*" hidden>
           <span class="dropzone-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 7a2 2 0 0 1 2-2h2l1.4-1.8a1 1 0 0 1 .8-.4h3.6a1 1 0 0 1 .8.4L16 5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/>
@@ -43,7 +44,7 @@
         </div>
 
         <div class="scan-preview" id="scanPreview" hidden>
-          <img id="scanPreviewImg" alt="Selected cookbook page preview">
+          <img id="scanPreviewImg" width="760" height="540" alt="Selected cookbook page preview">
           <div class="scan-preview-meta">
             <span class="scan-file-name" id="scanFileName"></span>
             <button class="btn btn-ghost btn-sm" id="clearPhotoBtn" type="button">Clear</button>
@@ -57,7 +58,7 @@
           <button class="btn btn-primary btn-block" id="runScanBtn" type="button">Extract recipe</button>
         </div>
 
-        <div class="scan-quick-row">
+        <div class="scan-quick-row" id="scanQuickRow">
           <button class="btn btn-outline btn-sm" id="sampleScanBtn" type="button">Try sample scan</button>
         </div>
       </div>
@@ -74,13 +75,17 @@
         </div>
 
         <div class="cuisine-row" id="cuisineFilters" role="group" aria-label="Filter by category">
-          <button class="chip is-active" data-cuisine="ALL" type="button">All</button>
-          <button class="chip" data-cuisine="Baking" type="button">Baking</button>
-          <button class="chip" data-cuisine="Everyday" type="button">Everyday</button>
-          <button class="chip" data-cuisine="Pasta & Grains" type="button">Pasta</button>
-          <button class="chip" data-cuisine="Soups & Stews" type="button">Soups</button>
-          <button class="chip" data-cuisine="Salads & Veg" type="button">Veg</button>
-          <button class="chip" data-cuisine="Dessert" type="button">Dessert</button>
+          <button class="chip is-active" data-cuisine="ALL" aria-pressed="true" type="button">All</button>
+          <button class="chip" data-cuisine="Baking" aria-pressed="false" type="button">Baking</button>
+          <button class="chip" data-cuisine="Everyday" aria-pressed="false" type="button">Everyday</button>
+          <button class="chip" data-cuisine="Pasta & Grains" aria-pressed="false" type="button">Pasta</button>
+          <button class="chip" data-cuisine="Soups & Stews" aria-pressed="false" type="button">Soups</button>
+          <button class="chip" data-cuisine="Salads & Veg" aria-pressed="false" type="button">Veg</button>
+          <button class="chip" data-cuisine="Seafood" aria-pressed="false" type="button">Seafood</button>
+          <button class="chip" data-cuisine="Meat & Poultry" aria-pressed="false" type="button">Meat</button>
+          <button class="chip" data-cuisine="Dessert" aria-pressed="false" type="button">Dessert</button>
+          <button class="chip" data-cuisine="Drinks" aria-pressed="false" type="button">Drinks</button>
+          <button class="chip" data-cuisine="Other" aria-pressed="false" type="button">Other</button>
         </div>
       </div>
 
@@ -128,13 +133,15 @@
               <button class="scale-btn" id="scaleDownBtn" type="button" aria-label="Decrease servings">−</button>
               <span class="stat-value" id="sheetServings">12</span>
               <button class="scale-btn" id="scaleUpBtn" type="button" aria-label="Increase servings">+</button>
+              <button class="scale-mult" id="scaleHalfBtn" type="button" aria-label="Half batch">½×</button>
+              <button class="scale-mult" id="scaleDoubleBtn" type="button" aria-label="Double batch">2×</button>
               <button class="scale-reset" id="scaleResetBtn" type="button" hidden>Reset</button>
             </div>
           </div>
         </div>
 
         <figure class="source-figure" id="sourceFigure" hidden>
-          <img id="sourcePhotoImg" alt="Scanned cookbook page">
+          <img id="sourcePhotoImg" width="760" height="540" alt="Scanned cookbook page">
         </figure>
 
         <div class="sheet-columns">
@@ -155,7 +162,7 @@
           </section>
         </div>
 
-        <div class="timer-tray" id="timerTray" aria-live="polite" hidden></div>
+        <div class="timer-tray" id="timerTray" hidden></div>
       </article>
     </section>
   </main>
@@ -173,67 +180,68 @@
         <button class="btn btn-ghost btn-sm" id="recipeDialogClose" type="button" aria-label="Close">Close</button>
       </div>
 
-      <div class="form-grid">
-        <div class="field field-full">
-          <label class="field-label" for="fTitle">Title</label>
-          <input class="input" id="fTitle" name="title" type="text" required maxlength="140" placeholder="Brown Butter Sage Gnocchi">
-        </div>
+      <div class="dialog-body">
+        <div class="form-grid">
+          <div class="field field-full">
+            <label class="field-label" for="fTitle">Title</label>
+            <input class="input" id="fTitle" name="title" type="text" required maxlength="140" placeholder="Brown Butter Sage Gnocchi">
+          </div>
 
-        <div class="field">
-          <label class="field-label" for="fCuisine">Category</label>
-          <select class="input" id="fCuisine" name="cuisine">
-            <option value="Everyday">Everyday</option>
-            <option value="Baking">Baking</option>
-            <option value="Pasta & Grains">Pasta &amp; Grains</option>
-            <option value="Soups & Stews">Soups &amp; Stews</option>
-            <option value="Salads & Veg">Salads &amp; Veg</option>
-            <option value="Seafood">Seafood</option>
-            <option value="Meat & Poultry">Meat &amp; Poultry</option>
-            <option value="Dessert">Dessert</option>
-            <option value="Drinks">Drinks</option>
-            <option value="Other">Other</option>
-          </select>
-        </div>
+          <div class="field">
+            <label class="field-label" for="fCuisine">Category</label>
+            <select class="input" id="fCuisine" name="cuisine">
+              <option value="Everyday">Everyday</option>
+              <option value="Baking">Baking</option>
+              <option value="Pasta & Grains">Pasta &amp; Grains</option>
+              <option value="Soups & Stews">Soups &amp; Stews</option>
+              <option value="Salads & Veg">Salads &amp; Veg</option>
+              <option value="Seafood">Seafood</option>
+              <option value="Meat & Poultry">Meat &amp; Poultry</option>
+              <option value="Dessert">Dessert</option>
+              <option value="Drinks">Drinks</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
 
-        <div class="field">
-          <label class="field-label" for="fServings">Servings</label>
-          <input class="input" id="fServings" name="servings" type="number" min="1" max="50" step="1" required placeholder="4" value="4">
-        </div>
+          <div class="field">
+            <label class="field-label" for="fServings">Servings</label>
+            <input class="input" id="fServings" name="servings" type="number" min="1" max="50" step="1" required placeholder="4" value="4">
+          </div>
 
-        <div class="field">
-          <label class="field-label" for="fPrep">Prep (min)</label>
-          <input class="input" id="fPrep" name="prep_minutes" type="number" min="0" max="1440" step="1" required placeholder="15" value="15">
-        </div>
+          <div class="field">
+            <label class="field-label" for="fPrep">Prep (min)</label>
+            <input class="input" id="fPrep" name="prep_minutes" type="number" min="0" max="1440" step="1" required placeholder="15" value="15">
+          </div>
 
-        <div class="field">
-          <label class="field-label" for="fCook">Cook (min)</label>
-          <input class="input" id="fCook" name="cook_minutes" type="number" min="0" max="1440" step="1" required placeholder="20" value="20">
-        </div>
+          <div class="field">
+            <label class="field-label" for="fCook">Cook (min)</label>
+            <input class="input" id="fCook" name="cook_minutes" type="number" min="0" max="1440" step="1" required placeholder="20" value="20">
+          </div>
 
-        <div class="field field-full">
-          <label class="field-label" for="fIngredients">Ingredients (one per line)</label>
-          <textarea class="input textarea" id="fIngredients" name="ingredients" rows="5" required placeholder="500 g potato gnocchi&#10;60 g unsalted butter&#10;12 fresh sage leaves"></textarea>
-        </div>
+          <div class="field field-full">
+            <label class="field-label" for="fIngredients">Ingredients (one per line)</label>
+            <textarea class="input textarea" id="fIngredients" name="ingredients" rows="4" required placeholder="500 g potato gnocchi&#10;60 g unsalted butter&#10;12 fresh sage leaves"></textarea>
+          </div>
 
-        <div class="field field-full">
-          <label class="field-label" for="fSteps">Steps (one per line)</label>
-          <textarea class="input textarea" id="fSteps" name="steps" rows="5" required placeholder="Boil salted water and cook gnocchi for 3 minutes until floating.&#10;Brown butter with sage leaves for 2 minutes, then toss together."></textarea>
-        </div>
+          <div class="field field-full">
+            <label class="field-label" for="fSteps">Steps (one per line)</label>
+            <textarea class="input textarea" id="fSteps" name="steps" rows="4" required placeholder="Boil salted water and cook gnocchi for 3 minutes until floating.&#10;Brown butter with sage leaves for 2 minutes, then toss together."></textarea>
+          </div>
 
-        <div class="field field-full">
-          <label class="field-label" for="fNote">Source note</label>
-          <input class="input" id="fNote" name="source_note" type="text" maxlength="280" placeholder="Autumn issue, p. 18">
-        </div>
+          <div class="field field-full">
+            <label class="field-label" for="fNote">Source note</label>
+            <input class="input" id="fNote" name="source_note" type="text" maxlength="280" placeholder="Autumn issue, p. 18">
+          </div>
 
-        <div class="field field-full">
-          <label class="check-row" for="fPublic">
-            <input id="fPublic" name="is_public" type="checkbox">
-            <span>Share in community cookbook</span>
-          </label>
+          <div class="field field-full">
+            <label class="check-row" for="fPublic">
+              <input id="fPublic" name="is_public" type="checkbox">
+              <span>Share in community cookbook</span>
+            </label>
+          </div>
         </div>
+        <p class="form-error" id="recipeFormError" role="alert" hidden></p>
       </div>
-
-      <p class="form-error" id="recipeFormError" role="alert" hidden></p>
 
       <div class="dialog-foot">
         <button class="btn btn-ghost" id="recipeCancelBtn" type="button">Cancel</button>
@@ -245,8 +253,13 @@
   <!-- Delete confirmation dialog -->
   <dialog class="dialog dialog-sm" id="deleteDialog" aria-labelledby="deleteDialogTitle">
     <div class="dialog-form">
-      <h2 id="deleteDialogTitle">Delete recipe?</h2>
-      <p class="dialog-copy" id="deleteDialogCopy"></p>
+      <div class="dialog-head">
+        <h2 id="deleteDialogTitle">Delete recipe?</h2>
+      </div>
+      <div class="dialog-body">
+        <p class="dialog-copy" id="deleteDialogCopy"></p>
+        <p class="form-error" id="deleteError" role="alert" hidden></p>
+      </div>
       <div class="dialog-foot">
         <button class="btn btn-ghost" id="deleteCancelBtn" type="button">Cancel</button>
         <button class="btn btn-danger" id="deleteConfirmBtn" type="button">Delete</button>
@@ -261,17 +274,21 @@
         <h2 id="authDialogTitle">Sign in to Mise</h2>
         <button class="btn btn-ghost btn-sm" id="authCloseBtn" type="button" aria-label="Close">Close</button>
       </div>
-      <div class="field">
-        <label class="field-label" for="authEmail">Email</label>
-        <input class="input" id="authEmail" type="email" autocomplete="email" required placeholder="cook@example.com">
+      <div class="dialog-body">
+        <div class="field">
+          <label class="field-label" for="authEmail">Email</label>
+          <input class="input" id="authEmail" type="email" autocomplete="email" required placeholder="cook@example.com">
+        </div>
+        <div class="field" id="authCodeWrap" hidden>
+          <label class="field-label" for="authCode">6-digit code</label>
+          <input class="input" id="authCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456">
+        </div>
+        <p class="dialog-copy" id="authStatus" role="status" hidden></p>
+        <p class="form-error" id="authError" role="alert" hidden></p>
       </div>
-      <div class="field" id="authCodeWrap" hidden>
-        <label class="field-label" for="authCode">6-digit code</label>
-        <input class="input" id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
-      </div>
-      <p class="form-error" id="authError" role="alert" hidden></p>
       <div class="dialog-foot">
-        <button class="btn btn-primary btn-block" id="authSubmitBtn" type="submit">Send sign-in code</button>
+        <button class="btn btn-ghost btn-sm" id="authChangeEmailBtn" type="button" hidden>Change email</button>
+        <button class="btn btn-primary" id="authSubmitBtn" type="submit">Send sign-in code</button>
       </div>
     </form>
   </dialog>

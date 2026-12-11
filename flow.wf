@@ -135,6 +135,7 @@ let update_recipe = command(
     ingredients: type(recipes.ingredients),
     steps: type(recipes.steps),
     source_note: type(recipes.source_note),
+    photo: type(recipes.photo),
     is_public: type(recipes.is_public)
   },
   access: {call: signedIn, edits: [creator]}

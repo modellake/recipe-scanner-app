@@ -1,9 +1,14 @@
-import { WrapflowApp, subscribe } from '/_wrapflow/client.mjs'
+import { app, subscribe } from '/_wrapflow/client.mjs'
 
 const $ = (id) => document.getElementById(id)
 
 const MAX_BYTES = 10 * 1024 * 1024
-const ACCEPTED = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif|heic|heif)$/i
+
+const UNICODE_FRACS = {
+  '½': '1/2', '⅓': '1/3', '⅔': '2/3', '¼': '1/4', '¾': '3/4',
+  '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8',
+}
 
 const SAMPLE_RECIPE = {
   id: '__sample_cardamom_buns__',
@@ -36,13 +41,11 @@ const SAMPLE_RECIPE = {
   is_public: false,
 }
 
-let client = null
-let fileResource = null
 let unsubMine = null
 let unsubPublic = null
 
 const state = {
-  user: null,
+  user: app.auth?.currentUser?.() || app.user || null,
   tab: 'mine',
   cuisine: 'ALL',
   search: '',
@@ -64,11 +67,13 @@ const state = {
   pendingEmail: '',
 }
 
-// Start public subscription immediately at module scope before awaits
-unsubPublic = subscribe('public-recipes', { limit: 60 }, ({ items }) => {
-  state.publicRows = items || []
-  renderAll()
-}, { onError: () => {} })
+function getFileResource() {
+  const resources = app.fileResources
+  if (Array.isArray(resources) && resources.length > 0) {
+    return typeof resources[0] === 'string' ? resources[0] : (resources[0]?.resource || 'files')
+  }
+  return 'files'
+}
 
 function recordIdOf(row) {
   return row?._wf_record_id || row?.id || null
@@ -76,6 +81,7 @@ function recordIdOf(row) {
 
 function setBanner(text, { error = false } = {}) {
   const el = $('statusBanner')
+  if (!el) return
   if (!text) {
     el.hidden = true
     el.textContent = ''
@@ -85,6 +91,11 @@ function setBanner(text, { error = false } = {}) {
   el.hidden = false
   el.classList.toggle('is-error', error)
   el.textContent = text
+}
+
+function announceTimer(text) {
+  const el = $('timerAnnounce')
+  if (el) el.textContent = text
 }
 
 function setBusy(next) {
@@ -114,11 +125,12 @@ function visibleRows() {
 }
 
 function findActiveRecipe() {
-  const all = [...state.myRows, ...state.publicRows, SAMPLE_RECIPE]
-  const found = all.find((r) => recordIdOf(r) === state.selectedId)
-  if (found) return found
   const list = visibleRows()
-  return list[0] || SAMPLE_RECIPE
+  const inVisible = list.find((r) => recordIdOf(r) === state.selectedId)
+  if (inVisible) return inVisible
+  if (list[0]) return list[0]
+  const all = [...state.myRows, ...state.publicRows, SAMPLE_RECIPE]
+  return all.find((r) => recordIdOf(r) === state.selectedId) || SAMPLE_RECIPE
 }
 
 function isOwnedByCurrentUser(row) {
@@ -127,60 +139,92 @@ function isOwnedByCurrentUser(row) {
   return state.myRows.some((r) => recordIdOf(r) === id)
 }
 
-function formatScaledNumber(value) {
-  if (!Number.isFinite(value)) return ''
-  const rounded = Math.round(value * 8) / 8
-  const whole = Math.floor(rounded)
-  const frac = rounded - whole
-  const fracMap = { 0.125: '1/8', 0.25: '1/4', 0.375: '3/8', 0.5: '1/2', 0.625: '5/8', 0.75: '3/4', 0.875: '7/8' }
-  if (Math.abs(frac) < 0.01) return String(whole)
-  if (fracMap[frac]) return whole > 0 ? `${whole} ${fracMap[frac]}` : fracMap[frac]
-  const fixed = Math.round(value * 10) / 10
-  return String(fixed)
+function normalizeFractions(str) {
+  return str.replace(/(\d)?([½⅓⅔¼¾⅛⅜⅝⅞])/g, (_, digit, ch) => {
+    const mapped = UNICODE_FRACS[ch]
+    return digit ? `${digit} ${mapped}` : mapped
+  })
 }
+
+function parseQtyToken(token) {
+  const trimmed = token.trim()
+  if (trimmed.includes(' ')) {
+    const [w, f] = trimmed.split(/\s+/)
+    const [num, den] = f.split('/').map(Number)
+    return Number(w) + (den ? num / den : 0)
+  }
+  if (trimmed.includes('/')) {
+    const [num, den] = trimmed.split('/').map(Number)
+    return den ? num / den : Number(trimmed)
+  }
+  return Number(trimmed)
+}
+
+function formatScaledNumber(value, rest) {
+  if (!Number.isFinite(value) || value <= 0) return '1/8'
+  const isMetric = /^\s*(g|kg|mg|ml|l|dl|cl)\b/i.test(rest || '')
+  if (isMetric || value >= 10) {
+    if (value < 1) return String(Math.max(0.1, Math.round(value * 10) / 10))
+    if (value >= 20) return String(Math.round(value))
+    const half = Math.round(value * 2) / 2
+    return Number.isInteger(half) ? String(half) : half.toFixed(1)
+  }
+  const culinary = [
+    [0.125, '1/8'], [0.25, '1/4'], [1 / 3, '1/3'], [0.5, '1/2'],
+    [2 / 3, '2/3'], [0.75, '3/4'], [0.875, '7/8'],
+  ]
+  const whole = Math.floor(value)
+  const frac = value - whole
+  if (frac < 0.06) return whole > 0 ? String(whole) : '1/8'
+  if (frac > 0.94) return String(whole + 1)
+  let best = culinary[0]
+  let bestDiff = Math.abs(frac - best[0])
+  for (const cand of culinary) {
+    const diff = Math.abs(frac - cand[0])
+    if (diff < bestDiff) { best = cand; bestDiff = diff }
+  }
+  return whole > 0 ? `${whole} ${best[1]}` : best[1]
+}
+
+const QTY_PART = '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:\\.\\d+)?)'
+const INGREDIENT_QTY_RE = new RegExp(`^(${QTY_PART})(?:\\s*[-–]\\s*(${QTY_PART}))?(.*)$`)
 
 function scaleIngredientLine(line, factor) {
   if (Math.abs(factor - 1) < 0.001) return line
-  const match = line.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)(\s*[-–]\s*(\d+(?:\.\d+)?))?(.*)$/)
+  const normalized = normalizeFractions(line)
+  const match = normalized.match(INGREDIENT_QTY_RE)
   if (!match) return line
-  const parsePart = (str) => {
-    const trimmed = str.trim()
-    if (trimmed.includes(' ')) {
-      const [w, f] = trimmed.split(/\s+/)
-      const [num, den] = f.split('/').map(Number)
-      return Number(w) + (den ? num / den : 0)
-    }
-    if (trimmed.includes('/')) {
-      const [num, den] = trimmed.split('/').map(Number)
-      return den ? num / den : Number(trimmed)
-    }
-    return Number(trimmed)
-  }
-  const start = parsePart(match[1]) * factor
-  const end = match[3] ? parsePart(match[3]) * factor : null
+  const rest = match[3] || ''
+  const start = parseQtyToken(match[1]) * factor
+  const end = match[2] ? parseQtyToken(match[2]) * factor : null
   const scaled = end !== null
-    ? `${formatScaledNumber(start)}–${formatScaledNumber(end)}`
-    : formatScaledNumber(start)
-  return `${scaled}${match[4]}`
+    ? `${formatScaledNumber(start, rest)}–${formatScaledNumber(end, rest)}`
+    : formatScaledNumber(start, rest)
+  return `${scaled}${rest}`
 }
 
 function extractDurations(stepText) {
   const results = []
-  const re = /(\d+)\s*(hours?|hrs?|hr|minutes?|mins?|min)\b/gi
+  const re = /(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(hours?|hrs?|hr|minutes?|mins?|min)\b/gi
   let m
   while ((m = re.exec(stepText)) !== null) {
     const num = Number(m[1])
     const unit = m[2].toLowerCase()
-    if (!num || num > 720) continue
-    const seconds = unit.startsWith('h') ? num * 3600 : num * 60
-    const label = unit.startsWith('h') ? `${num} hr` : `${num} min`
+    if (!Number.isFinite(num) || num <= 0 || num > 720) continue
+    const isHour = unit.startsWith('h')
+    const seconds = Math.round(isHour ? num * 3600 : num * 60)
+    if (seconds < 30) continue
+    let label
+    if (isHour && num < 1) label = `${Math.round(num * 60)} min`
+    else if (isHour) label = `${num} hr`
+    else label = `${num} min`
     results.push({ label, seconds })
   }
   return results
 }
 
 function formatClock(totalSec) {
-  const s = Math.max(0, Math.floor(totalSec))
+  const s = Math.max(0, Math.ceil(totalSec))
   const h = Math.floor(s / 3600)
   const m = Math.floor((s % 3600) / 60)
   const sec = s % 60
@@ -188,13 +232,26 @@ function formatClock(totalSec) {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`
 }
 
-function startTimer(label, seconds) {
-  const id = crypto.randomUUID()
-  state.timers.push({ id, label, remaining: seconds, running: true })
-  renderTimers()
+function remainingSeconds(timer) {
+  if (!timer.running) return timer.remaining
+  return Math.max(0, Math.ceil((timer.endsAt - Date.now()) / 1000))
 }
 
-function renderTimers() {
+function startTimer(label, seconds) {
+  const id = crypto.randomUUID()
+  state.timers.push({
+    id,
+    label,
+    remaining: seconds,
+    endsAt: Date.now() + seconds * 1000,
+    running: true,
+    doneAnnounced: false,
+  })
+  renderTimersFull()
+  announceTimer(`Started ${label} timer`)
+}
+
+function renderTimersFull() {
   const tray = $('timerTray')
   if (state.timers.length === 0) {
     tray.hidden = true
@@ -204,26 +261,33 @@ function renderTimers() {
   tray.hidden = false
   const frag = document.createDocumentFragment()
   for (const t of state.timers) {
+    const rem = remainingSeconds(t)
     const chip = document.createElement('div')
-    chip.className = `active-timer${t.remaining <= 0 ? ' is-done' : ''}`
+    chip.className = `active-timer${rem <= 0 ? ' is-done' : ''}`
+    chip.dataset.timerId = t.id
 
     const lbl = document.createElement('span')
     lbl.textContent = t.label
     const clock = document.createElement('span')
     clock.className = 'active-timer-clock'
-    clock.textContent = t.remaining <= 0 ? 'Done' : formatClock(t.remaining)
+    clock.textContent = rem <= 0 ? 'Done' : formatClock(rem)
 
     const toggle = document.createElement('button')
     toggle.type = 'button'
     toggle.className = 'btn btn-ghost btn-sm'
-    toggle.textContent = t.remaining <= 0 ? 'Clear' : (t.running ? 'Pause' : 'Resume')
+    toggle.textContent = rem <= 0 ? 'Clear' : (t.running ? 'Pause' : 'Resume')
     toggle.onclick = () => {
-      if (t.remaining <= 0) {
+      const curRem = remainingSeconds(t)
+      if (curRem <= 0) {
         state.timers = state.timers.filter((x) => x.id !== t.id)
+      } else if (t.running) {
+        t.remaining = curRem
+        t.running = false
       } else {
-        t.running = !t.running
+        t.endsAt = Date.now() + t.remaining * 1000
+        t.running = true
       }
-      renderTimers()
+      renderTimersFull()
     }
 
     const dismiss = document.createElement('button')
@@ -233,7 +297,7 @@ function renderTimers() {
     dismiss.textContent = '×'
     dismiss.onclick = () => {
       state.timers = state.timers.filter((x) => x.id !== t.id)
-      renderTimers()
+      renderTimersFull()
     }
 
     chip.append(lbl, clock, toggle, dismiss)
@@ -242,25 +306,44 @@ function renderTimers() {
   tray.replaceChildren(frag)
 }
 
-setInterval(() => {
-  let changed = false
+function tickTimersInPlace() {
+  let finishedAny = false
   for (const t of state.timers) {
-    if (t.running && t.remaining > 0) {
-      t.remaining -= 1
-      if (t.remaining === 0) t.running = false
-      changed = true
+    if (!t.running) continue
+    const rem = remainingSeconds(t)
+    t.remaining = rem
+    const chip = document.querySelector(`.active-timer[data-timer-id="${t.id}"]`)
+    const clockEl = chip?.querySelector('.active-timer-clock')
+    if (rem <= 0) {
+      t.running = false
+      if (!t.doneAnnounced) {
+        t.doneAnnounced = true
+        announceTimer(`${t.label} timer finished`)
+      }
+      finishedAny = true
+    } else if (clockEl) {
+      clockEl.textContent = formatClock(rem)
     }
   }
-  if (changed) renderTimers()
-}, 1000)
+  if (finishedAny) renderTimersFull()
+}
+
+setInterval(tickTimersInPlace, 500)
 
 async function resolvePhotoUrl(fileKey) {
-  if (!fileKey || !client || !fileResource) return ''
+  if (!fileKey) return ''
   if (state.blobUrls.has(fileKey)) return state.blobUrls.get(fileKey)
-  const blob = await client.files(fileResource).download(fileKey)
+  const blob = await app.files(getFileResource()).download(fileKey)
   const url = URL.createObjectURL(blob)
   state.blobUrls.set(fileKey, url)
   return url
+}
+
+function revokeAllBlobUrls() {
+  for (const url of state.blobUrls.values()) {
+    try { URL.revokeObjectURL(url) } catch {}
+  }
+  state.blobUrls.clear()
 }
 
 function synthesizeSampleCookbookCard() {
@@ -309,10 +392,16 @@ async function synthesizeSampleFile() {
   return new File([blob], 'swedish-cardamom-buns.jpg', { type: 'image/jpeg' })
 }
 
+function isAcceptedImage(file) {
+  if (!file) return false
+  if (file.type && file.type.startsWith('image/')) return true
+  return IMAGE_EXT_RE.test(file.name || '')
+}
+
 function setSelectedFile(file) {
   if (!file) return
-  if (!ACCEPTED.has(file.type)) {
-    setBanner('Please choose a PNG, JPEG, or WebP recipe photo.', { error: true })
+  if (!isAcceptedImage(file)) {
+    setBanner('Please choose an image file (PNG, JPEG, WebP, or camera photo).', { error: true })
     return
   }
   if (file.size > MAX_BYTES) {
@@ -325,6 +414,7 @@ function setSelectedFile(file) {
   $('scanPreviewImg').src = state.selectedPreviewUrl
   $('scanFileName').textContent = file.name
   $('scanPreview').hidden = false
+  $('scanQuickRow').hidden = true
   setBanner('')
 }
 
@@ -334,12 +424,13 @@ function clearSelectedFile() {
   state.selectedPreviewUrl = null
   $('scanPreviewImg').removeAttribute('src')
   $('scanPreview').hidden = true
+  $('scanQuickRow').hidden = false
   $('photoInput').value = ''
 }
 
-function selectRecipe(row) {
+function selectRecipe(row, { forceReset = false } = {}) {
   const id = recordIdOf(row)
-  if (state.selectedId !== id) {
+  if (forceReset || state.selectedId !== id) {
     state.selectedId = id
     state.targetServings = Number(row.servings) || 4
     state.checkedIngredients = new Set()
@@ -361,13 +452,16 @@ function renderList() {
     return
   }
   empty.hidden = true
+  const activeId = recordIdOf(findActiveRecipe())
   const frag = document.createDocumentFragment()
   for (const row of rows) {
     const id = recordIdOf(row)
+    const selected = id === activeId
     const li = document.createElement('li')
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.className = `recipe-item${id === state.selectedId ? ' is-selected' : ''}`
+    btn.className = `recipe-item${selected ? ' is-selected' : ''}`
+    if (selected) btn.setAttribute('aria-current', 'true')
     btn.onclick = () => selectRecipe(row)
 
     const head = document.createElement('div')
@@ -449,13 +543,18 @@ function renderSheet() {
   $('sheetCook').textContent = `${cook} min`
   $('sheetTotal').textContent = `${prep + cook} min`
   $('sheetServings').textContent = String(state.targetServings)
+  $('scaleDownBtn').disabled = state.targetServings <= 1
+  $('scaleUpBtn').disabled = state.targetServings >= 50
   $('scaleResetBtn').hidden = state.targetServings === baseServings
 
-  // Ingredients
   const ingLines = String(row.ingredients || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
+  for (const idx of [...state.checkedIngredients]) {
+    if (idx >= ingLines.length) state.checkedIngredients.delete(idx)
+  }
+
   const ingList = $('ingredientList')
   const ingFrag = document.createDocumentFragment()
   ingLines.forEach((line, idx) => {
@@ -482,7 +581,6 @@ function renderSheet() {
   $('prepProgress').textContent = doneCount > 0 ? `${doneCount}/${ingLines.length}` : `${ingLines.length} items`
   $('resetChecksBtn').hidden = doneCount === 0
 
-  // Steps with inline duration timer buttons
   const stepLines = String(row.steps || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/^\d+[.)]\s*/, '').trim())
@@ -540,35 +638,71 @@ function updateAuthUi() {
   $('memberEmailTag').textContent = state.user?.email || ''
 }
 
+function startPublicSubscription() {
+  if (unsubPublic) { unsubPublic(); unsubPublic = null }
+  unsubPublic = subscribe('public-recipes', { limit: 60 }, ({ items }) => {
+    state.publicRows = items || []
+    renderAll()
+  }, {
+    onError: (err) => {
+      if (err && err.status !== 401 && err.status !== 403) {
+        setBanner('Could not refresh community recipes.', { error: true })
+      }
+    },
+  })
+}
+
 function syncMySubscription() {
   if (unsubMine) { unsubMine(); unsubMine = null }
-  if (state.user) {
-    unsubMine = subscribe('my-recipes', { limit: 60 }, ({ items }) => {
-      state.myRows = items || []
-      if (state.selectedId === SAMPLE_RECIPE.id && state.myRows[0]) {
-        selectRecipe(state.myRows[0])
-      } else {
-        renderAll()
-      }
-    }, { onError: () => {} })
-  } else {
-    state.myRows = []
-    if (state.tab === 'mine') {
-      state.selectedId = SAMPLE_RECIPE.id
-      state.targetServings = SAMPLE_RECIPE.servings
+  unsubMine = subscribe('my-recipes', { limit: 60 }, ({ items }) => {
+    const liveUser = app.auth?.currentUser?.() || app.user || null
+    if (liveUser && !state.user) {
+      state.user = liveUser
+      updateAuthUi()
     }
-    renderAll()
-  }
+    state.myRows = items || []
+    if (state.selectedId === SAMPLE_RECIPE.id && state.myRows[0]) {
+      selectRecipe(state.myRows[0], { forceReset: true })
+    } else {
+      renderAll()
+    }
+  }, {
+    onError: (err) => {
+      if (err?.status === 401 || err?.code === 'unauthorized') {
+        if (!state.user) {
+          state.myRows = []
+          renderAll()
+        }
+        return
+      }
+      setBanner(err?.message || 'Could not load your cookbook.', { error: true })
+    },
+  })
+}
+
+// Start top-level subscriptions immediately on the shared singleton client
+startPublicSubscription()
+syncMySubscription()
+
+function resetAuthDialogToEmail() {
+  state.authStep = 'email'
+  state.pendingEmail = ''
+  $('authEmail').readOnly = false
+  $('authCodeWrap').hidden = true
+  $('authCode').required = false
+  $('authCode').value = ''
+  $('authChangeEmailBtn').hidden = true
+  $('authStatus').hidden = true
+  $('authStatus').textContent = ''
+  $('authError').hidden = true
+  $('authSubmitBtn').textContent = 'Send sign-in code'
 }
 
 function openAuthDialog(pendingAction = null) {
   state.pendingAction = pendingAction
-  state.authStep = 'email'
-  $('authCodeWrap').hidden = true
-  $('authCode').value = ''
-  $('authSubmitBtn').textContent = 'Send sign-in code'
-  $('authError').hidden = true
+  resetAuthDialogToEmail()
   $('authDialog').showModal()
+  $('authEmail').focus()
 }
 
 async function runScanPhoto() {
@@ -583,9 +717,9 @@ async function runScanPhoto() {
   setBusy(true)
   setBanner('Scanning recipe photo…')
   try {
-    const uploaded = await client.files(fileResource).upload(state.selectedFile)
+    const uploaded = await app.files(getFileResource()).upload(state.selectedFile)
     const photoKey = uploaded?.key || uploaded?.fileKey || uploaded?.id || uploaded
-    const result = await client.command('scan-recipe').execute({
+    const result = await app.command('scan-recipe').execute({
       photo: photoKey,
       source_note: $('scanNoteInput').value.trim(),
       is_public: $('scanPublicCheck').checked,
@@ -596,9 +730,15 @@ async function runScanPhoto() {
     $('scanPublicCheck').checked = false
     setBanner('Recipe scanned and saved to your cookbook.')
     if (saved && recordIdOf(saved)) {
-      state.myRows = [saved, ...state.myRows.filter((r) => recordIdOf(r) !== recordIdOf(saved))]
+      const sid = recordIdOf(saved)
+      state.myRows = [saved, ...state.myRows.filter((r) => recordIdOf(r) !== sid)]
+      if (saved.is_public) {
+        state.publicRows = [saved, ...state.publicRows.filter((r) => recordIdOf(r) !== sid)]
+      }
       state.tab = 'mine'
-      selectRecipe(saved)
+      $('tabMine').classList.add('is-active'); $('tabMine').setAttribute('aria-selected', 'true')
+      $('tabPublic').classList.remove('is-active'); $('tabPublic').setAttribute('aria-selected', 'false')
+      selectRecipe(saved, { forceReset: true })
     }
   } catch (error) {
     setBanner(error?.message || 'Could not scan photo. Try again.', { error: true })
@@ -628,28 +768,25 @@ function openRecipeDialog(row = null) {
   $('recipeDialog').showModal()
 }
 
-async function init() {
+function switchTab(nextTab) {
+  state.tab = nextTab
+  const isMine = nextTab === 'mine'
+  $('tabMine').classList.toggle('is-active', isMine)
+  $('tabMine').setAttribute('aria-selected', String(isMine))
+  $('tabPublic').classList.toggle('is-active', !isMine)
+  $('tabPublic').setAttribute('aria-selected', String(!isMine))
+  const list = visibleRows()
+  if (list[0]) selectRecipe(list[0], { forceReset: true })
+  else renderAll()
+}
+
+function wireEvents() {
   const savedTheme = (() => { try { return localStorage.getItem('mise-theme') } catch { return null } })()
   applyTheme(savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
   $('themeToggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
 
-  renderAll()
-
-  client = await WrapflowApp.connect()
-  const scanCmd = client.contract.commands.find((c) => c.name === 'scan-recipe' || c.resource === 'scan-recipe')
-  const photoField = scanCmd?.fields?.find((f) => f.name === 'photo')
-  fileResource = photoField?.fileResource || client.contract.files[0]?.resource || 'files'
-
-  if (client.auth) {
-    try {
-      const me = await client.auth.me()
-      state.user = me && me.authenticated !== false && (me.user || me.email || me.id)
-        ? (me.user || me)
-        : null
-    } catch { state.user = null }
-  }
   updateAuthUi()
-  syncMySubscription()
+  renderAll()
 
   // Scan controls
   const dropzone = $('dropzone')
@@ -667,10 +804,10 @@ async function init() {
     const file = await synthesizeSampleFile()
     setSelectedFile(file)
     $('scanNoteInput').value = 'Stockholm bakery notebook, card 14'
-    selectRecipe(SAMPLE_RECIPE)
-    state.showSourcePhoto = true
-    renderSheet()
-    setBanner('Sample cookbook card loaded. Sign in and click Extract recipe to run AI scan on your own photos.')
+    selectRecipe(SAMPLE_RECIPE, { forceReset: true })
+    setBanner(state.user
+      ? 'Sample cookbook card loaded in scanner. Click Extract recipe to run AI scan.'
+      : 'Sample cookbook card loaded. Sign in and click Extract recipe to run AI scan.')
   }
 
   // Reader actions
@@ -689,6 +826,16 @@ async function init() {
     state.targetServings = Math.min(50, state.targetServings + 1)
     renderSheet()
   }
+  $('scaleHalfBtn').onclick = () => {
+    const base = Math.max(1, Number(findActiveRecipe().servings) || 4)
+    state.targetServings = Math.max(1, Math.round(base / 2))
+    renderSheet()
+  }
+  $('scaleDoubleBtn').onclick = () => {
+    const base = Math.max(1, Number(findActiveRecipe().servings) || 4)
+    state.targetServings = Math.min(50, base * 2)
+    renderSheet()
+  }
   $('scaleResetBtn').onclick = () => {
     const row = findActiveRecipe()
     state.targetServings = Number(row.servings) || 4
@@ -703,6 +850,7 @@ async function init() {
   $('deleteRecipeBtn').onclick = () => {
     const row = findActiveRecipe()
     if (!isOwnedByCurrentUser(row)) return
+    $('deleteError').hidden = true
     $('deleteDialogCopy').textContent = `Permanently remove "${row.title}" from your cookbook?`
     $('deleteDialog').showModal()
   }
@@ -712,16 +860,18 @@ async function init() {
     const id = recordIdOf(row)
     if (!id || !state.user) return
     $('deleteConfirmBtn').disabled = true
+    $('deleteError').hidden = true
     try {
-      await client.command('delete-recipe').execute({}, { recordId: id, idempotencyKey: crypto.randomUUID() })
+      await app.command('delete-recipe').execute({}, { recordId: id, idempotencyKey: crypto.randomUUID() })
       $('deleteDialog').close()
       state.myRows = state.myRows.filter((r) => recordIdOf(r) !== id)
-      state.selectedId = state.myRows[0] ? recordIdOf(state.myRows[0]) : SAMPLE_RECIPE.id
-      state.targetServings = Number(findActiveRecipe().servings) || 4
+      state.publicRows = state.publicRows.filter((r) => recordIdOf(r) !== id)
+      const nextRow = state.myRows[0] || SAMPLE_RECIPE
+      selectRecipe(nextRow, { forceReset: true })
       setBanner('Recipe deleted.')
-      renderAll()
     } catch (error) {
-      setBanner(error?.message || 'Could not delete recipe.', { error: true })
+      $('deleteError').textContent = error?.message || 'Could not delete recipe.'
+      $('deleteError').hidden = false
     } finally {
       $('deleteConfirmBtn').disabled = false
     }
@@ -752,25 +902,36 @@ async function init() {
     }
     setBusy(true)
     try {
-      let result
-      if (state.editingId) {
-        result = await client.command('update-recipe').execute(payload, {
-          recordId: state.editingId,
-          idempotencyKey: crypto.randomUUID(),
-        })
-      } else {
-        result = await client.command('create-recipe').execute(payload, { idempotencyKey: crypto.randomUUID() })
-      }
-      const saved = result?.record || result?.outputs || result
+      const wasEdit = Boolean(state.editingId)
+      const result = wasEdit
+        ? await app.command('update-recipe').execute(payload, {
+            recordId: state.editingId,
+            idempotencyKey: crypto.randomUUID(),
+          })
+        : await app.command('create-recipe').execute(payload, { idempotencyKey: crypto.randomUUID() })
+      const rawSaved = result?.record || result?.outputs || result
+      const sid = recordIdOf(rawSaved) || state.editingId
+      const existing = state.myRows.find((r) => recordIdOf(r) === sid)
+      const merged = { ...(existing || {}), ...(rawSaved || payload), id: sid, _wf_record_id: sid }
       $('recipeDialog').close()
-      setBanner(state.editingId ? 'Recipe updated.' : 'Recipe saved to your cookbook.')
-      if (saved && recordIdOf(saved)) {
-        const sid = recordIdOf(saved)
-        state.myRows = [saved, ...state.myRows.filter((r) => recordIdOf(r) !== sid)]
+      setBanner(wasEdit ? 'Recipe updated.' : 'Recipe saved to your cookbook.')
+      if (sid) {
+        if (wasEdit) {
+          state.myRows = state.myRows.map((r) => (recordIdOf(r) === sid ? merged : r))
+        } else {
+          state.myRows = [merged, ...state.myRows.filter((r) => recordIdOf(r) !== sid)]
+        }
+        if (merged.is_public) {
+          state.publicRows = state.publicRows.some((r) => recordIdOf(r) === sid)
+            ? state.publicRows.map((r) => (recordIdOf(r) === sid ? merged : r))
+            : [merged, ...state.publicRows]
+        } else {
+          state.publicRows = state.publicRows.filter((r) => recordIdOf(r) !== sid)
+        }
         state.tab = 'mine'
         $('tabMine').classList.add('is-active'); $('tabMine').setAttribute('aria-selected', 'true')
         $('tabPublic').classList.remove('is-active'); $('tabPublic').setAttribute('aria-selected', 'false')
-        selectRecipe(saved)
+        selectRecipe(merged, { forceReset: true })
       }
     } catch (error) {
       errEl.textContent = error?.message || 'Could not save recipe.'
@@ -781,23 +942,16 @@ async function init() {
   }
 
   // Tabs & filters
-  $('tabMine').onclick = () => {
-    state.tab = 'mine'
-    $('tabMine').classList.add('is-active'); $('tabMine').setAttribute('aria-selected', 'true')
-    $('tabPublic').classList.remove('is-active'); $('tabPublic').setAttribute('aria-selected', 'false')
-    renderAll()
-  }
-  $('tabPublic').onclick = () => {
-    state.tab = 'public'
-    $('tabPublic').classList.add('is-active'); $('tabPublic').setAttribute('aria-selected', 'true')
-    $('tabMine').classList.remove('is-active'); $('tabMine').setAttribute('aria-selected', 'false')
-    renderAll()
-  }
+  $('tabMine').onclick = () => switchTab('mine')
+  $('tabPublic').onclick = () => switchTab('public')
   for (const chip of document.querySelectorAll('#cuisineFilters .chip')) {
     chip.onclick = () => {
       state.cuisine = chip.dataset.cuisine || 'ALL'
-      document.querySelectorAll('#cuisineFilters .chip').forEach((c) => c.classList.remove('is-active'))
-      chip.classList.add('is-active')
+      document.querySelectorAll('#cuisineFilters .chip').forEach((c) => {
+        const active = c === chip
+        c.classList.toggle('is-active', active)
+        c.setAttribute('aria-pressed', String(active))
+      })
       renderAll()
     }
   }
@@ -807,31 +961,50 @@ async function init() {
   const authDialog = $('authDialog')
   $('signInBtn').onclick = () => openAuthDialog(null)
   $('authCloseBtn').onclick = () => authDialog.close()
+  $('authChangeEmailBtn').onclick = () => {
+    resetAuthDialogToEmail()
+    $('authEmail').focus()
+  }
   $('signOutBtn').onclick = async () => {
-    try { await client.auth?.signOut() } catch {}
+    try { await app.auth?.signOut() } catch {}
+    if (unsubMine) { unsubMine(); unsubMine = null }
+    revokeAllBlobUrls()
+    clearSelectedFile()
+    $('scanNoteInput').value = ''
+    $('scanPublicCheck').checked = false
     state.user = null
+    state.myRows = []
+    state.timers = []
+    renderTimersFull()
     updateAuthUi()
-    syncMySubscription()
+    selectRecipe(SAMPLE_RECIPE, { forceReset: true })
+    setBanner('Signed out.')
   }
   $('authForm').onsubmit = async (e) => {
     e.preventDefault()
     const errEl = $('authError')
+    const statusEl = $('authStatus')
     const submitBtn = $('authSubmitBtn')
     errEl.hidden = true
     submitBtn.disabled = true
     try {
-      const email = $('authEmail').value.trim()
       if (state.authStep === 'email') {
-        await client.auth.requestCode({ email })
+        const email = $('authEmail').value.trim()
+        await app.auth.requestCode({ email })
         state.pendingEmail = email
         state.authStep = 'code'
+        $('authEmail').readOnly = true
         $('authCodeWrap').hidden = false
+        $('authCode').required = true
+        $('authChangeEmailBtn').hidden = false
+        statusEl.textContent = 'If this address has access, a 6-digit code is on its way.'
+        statusEl.hidden = false
         submitBtn.textContent = 'Verify & sign in'
         $('authCode').focus()
       } else {
         const code = $('authCode').value.trim()
-        const verified = await client.auth.verifyCode({ email: state.pendingEmail, code })
-        state.user = verified?.user || { email: state.pendingEmail }
+        const verified = await app.auth.verifyCode({ email: state.pendingEmail, code })
+        state.user = app.auth?.currentUser?.() || app.user || verified?.user || { email: state.pendingEmail }
         authDialog.close()
         updateAuthUi()
         syncMySubscription()
@@ -847,6 +1020,18 @@ async function init() {
       submitBtn.disabled = false
     }
   }
+
+  // Clean lifecycle teardown/re-subscribe across bfcache
+  window.addEventListener('pagehide', () => {
+    if (unsubPublic) { unsubPublic(); unsubPublic = null }
+    if (unsubMine) { unsubMine(); unsubMine = null }
+  })
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      startPublicSubscription()
+      syncMySubscription()
+    }
+  })
 }
 
-void init()
+wireEvents()
