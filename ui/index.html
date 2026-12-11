@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mise — Recipe Scanner &amp; Cookbook</title>
+  <meta name="description" content="Snap a photo of any cookbook page or handwritten recipe card to scan, scale, time, and save it to your cookbook.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <span class="brand-name">Mise</span>
+      </a>
+      <div class="topbar-actions">
+        <button class="btn btn-primary" id="openScanBtn" type="button">Scan recipe</button>
+        <button class="btn btn-outline" id="openNewBtn" type="button">Write recipe</button>
+        <a class="btn btn-accent-soft" id="connectAiLink" href="/_wrapflow/connect-ai" target="_blank" rel="noopener noreferrer" hidden>Connect AI</a>
+        <span class="member-pill" id="memberEmailTag" hidden></span>
+        <button class="btn btn-ghost" id="signInBtn" type="button">Sign in</button>
+        <button class="btn btn-ghost" id="signOutBtn" type="button" hidden>Sign out</button>
+        <button class="btn btn-ghost" id="themeToggle" type="button" aria-label="Toggle color theme">Dark</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="banner" id="statusBanner" role="status" aria-live="polite" hidden></div>
+
+  <main class="shell">
+    <aside class="index-pane" aria-label="Recipe index">
+      <div class="scan-card">
+        <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Choose a cookbook page photo to scan">
+          <input id="photoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <span class="dropzone-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7a2 2 0 0 1 2-2h2l1.4-1.8a1 1 0 0 1 .8-.4h3.6a1 1 0 0 1 .8.4L16 5h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/>
+              <circle cx="12" cy="12" r="3.4"/>
+            </svg>
+          </span>
+          <span class="dropzone-label" id="dropzoneLabel">Drop a recipe photo or tap to scan</span>
+        </div>
+
+        <div class="scan-preview" id="scanPreview" hidden>
+          <img id="scanPreviewImg" alt="Selected cookbook page preview">
+          <div class="scan-preview-meta">
+            <span class="scan-file-name" id="scanFileName"></span>
+            <button class="btn btn-ghost btn-sm" id="clearPhotoBtn" type="button">Clear</button>
+          </div>
+          <label class="field-label" for="scanNoteInput">Source note</label>
+          <input class="input" id="scanNoteInput" type="text" maxlength="280" placeholder="Grandma's binder, p. 42">
+          <label class="check-row" for="scanPublicCheck">
+            <input id="scanPublicCheck" type="checkbox">
+            <span>Share in community cookbook</span>
+          </label>
+          <button class="btn btn-primary btn-block" id="runScanBtn" type="button">Extract recipe</button>
+        </div>
+
+        <div class="scan-quick-row">
+          <button class="btn btn-outline btn-sm" id="sampleScanBtn" type="button">Try sample scan</button>
+        </div>
+      </div>
+
+      <div class="index-controls">
+        <div class="segmented" role="tablist" aria-label="Cookbook view">
+          <button class="seg-btn is-active" id="tabMine" role="tab" aria-selected="true" type="button">My cookbook</button>
+          <button class="seg-btn" id="tabPublic" role="tab" aria-selected="false" type="button">Community</button>
+        </div>
+
+        <div class="search-wrap">
+          <label class="sr-only" for="searchInput">Search recipes</label>
+          <input class="input search-input" id="searchInput" type="search" placeholder="Search title or ingredient">
+        </div>
+
+        <div class="cuisine-row" id="cuisineFilters" role="group" aria-label="Filter by category">
+          <button class="chip is-active" data-cuisine="ALL" type="button">All</button>
+          <button class="chip" data-cuisine="Baking" type="button">Baking</button>
+          <button class="chip" data-cuisine="Everyday" type="button">Everyday</button>
+          <button class="chip" data-cuisine="Pasta & Grains" type="button">Pasta</button>
+          <button class="chip" data-cuisine="Soups & Stews" type="button">Soups</button>
+          <button class="chip" data-cuisine="Salads & Veg" type="button">Veg</button>
+          <button class="chip" data-cuisine="Dessert" type="button">Dessert</button>
+        </div>
+      </div>
+
+      <ul class="recipe-list" id="recipeList" aria-label="Recipes"></ul>
+      <div class="empty-index" id="emptyIndex" hidden>
+        <p id="emptyIndexText">No recipes match this filter.</p>
+      </div>
+    </aside>
+
+    <section class="reader-pane" id="readerPane" aria-label="Recipe card">
+      <article class="recipe-sheet" id="recipeSheet">
+        <div class="sheet-top">
+          <div class="sheet-badges">
+            <span class="tag-chip" id="sheetCuisine">Baking</span>
+            <span class="tag-sample" id="sheetSampleBadge" hidden>Sample recipe</span>
+            <span class="tag-shared" id="sheetPublicBadge" hidden>Shared</span>
+          </div>
+          <div class="sheet-actions">
+            <button class="btn btn-outline btn-sm" id="saveSampleBtn" type="button" hidden>Save to cookbook</button>
+            <button class="btn btn-outline btn-sm" id="toggleSourceBtn" type="button" hidden>Source photo</button>
+            <button class="btn btn-outline btn-sm" id="editRecipeBtn" type="button" hidden>Edit</button>
+            <button class="btn btn-ghost btn-sm btn-danger-text" id="deleteRecipeBtn" type="button" hidden>Delete</button>
+          </div>
+        </div>
+
+        <h1 class="sheet-title" id="sheetTitle">Swedish Cardamom Buns</h1>
+        <p class="sheet-note" id="sheetNote"></p>
+
+        <div class="sheet-stats">
+          <div class="stat-box">
+            <span class="stat-label">Prep</span>
+            <span class="stat-value" id="sheetPrep">35 min</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Cook</span>
+            <span class="stat-value" id="sheetCook">14 min</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Total</span>
+            <span class="stat-value" id="sheetTotal">49 min</span>
+          </div>
+          <div class="stat-box stat-servings">
+            <span class="stat-label">Servings</span>
+            <div class="scaler" role="group" aria-label="Scale servings">
+              <button class="scale-btn" id="scaleDownBtn" type="button" aria-label="Decrease servings">−</button>
+              <span class="stat-value" id="sheetServings">12</span>
+              <button class="scale-btn" id="scaleUpBtn" type="button" aria-label="Increase servings">+</button>
+              <button class="scale-reset" id="scaleResetBtn" type="button" hidden>Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <figure class="source-figure" id="sourceFigure" hidden>
+          <img id="sourcePhotoImg" alt="Scanned cookbook page">
+        </figure>
+
+        <div class="sheet-columns">
+          <section class="ingredients-col" aria-labelledby="ingredientsHeading">
+            <div class="col-head">
+              <h2 id="ingredientsHeading">Ingredients</h2>
+              <span class="prep-progress" id="prepProgress"></span>
+              <button class="btn btn-ghost btn-sm" id="resetChecksBtn" type="button" hidden>Clear checks</button>
+            </div>
+            <ul class="ingredient-list" id="ingredientList"></ul>
+          </section>
+
+          <section class="steps-col" aria-labelledby="stepsHeading">
+            <div class="col-head">
+              <h2 id="stepsHeading">Method</h2>
+            </div>
+            <ol class="step-list" id="stepList"></ol>
+          </section>
+        </div>
+
+        <div class="timer-tray" id="timerTray" aria-live="polite" hidden></div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <style>.wfb{display:inline-flex;align-items:center;gap:6px;padding:6px 12px 6px 10px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:99px;font:500 12px/16px system-ui,sans-serif;color:inherit;text-decoration:none;white-space:nowrap}.wfb:dir(rtl){padding-left:12px}.wfb svg{position:relative;top:-1px}.wfb:hover{background:color-mix(in srgb,currentColor 8%,transparent)}.wfb:focus-visible{outline:2px solid currentColor;outline-offset:2px}</style>
+    <a class="wfb" href="https://wrapflow.com/?ref=mise"><svg viewBox="25 18 200 126" width="24" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M41 18 108 40 153 82 131 91 89 56 63 50ZM73 36 106 48 138 78 110 62Z"/><path d="m151 100-32 27-43 17 20-29 27-13Z"/><path d="M40 99 80 87 129 89 164 79 183 71 200 74 208 82 221 85 225 90 220 97 215 90 201 90 178 100 151 99 112 103 53 116 57 107 46 110 50 102ZM189 79 200 82 192 86Z"/></svg> Built with Wrapflow</a>
+  </footer>
+
+  <!-- Recipe create / edit dialog -->
+  <dialog class="dialog" id="recipeDialog" aria-labelledby="recipeDialogTitle">
+    <form class="dialog-form" id="recipeForm" method="dialog">
+      <div class="dialog-head">
+        <h2 id="recipeDialogTitle">Write recipe</h2>
+        <button class="btn btn-ghost btn-sm" id="recipeDialogClose" type="button" aria-label="Close">Close</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="field field-full">
+          <label class="field-label" for="fTitle">Title</label>
+          <input class="input" id="fTitle" name="title" type="text" required maxlength="140" placeholder="Brown Butter Sage Gnocchi">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="fCuisine">Category</label>
+          <select class="input" id="fCuisine" name="cuisine">
+            <option value="Everyday">Everyday</option>
+            <option value="Baking">Baking</option>
+            <option value="Pasta & Grains">Pasta &amp; Grains</option>
+            <option value="Soups & Stews">Soups &amp; Stews</option>
+            <option value="Salads & Veg">Salads &amp; Veg</option>
+            <option value="Seafood">Seafood</option>
+            <option value="Meat & Poultry">Meat &amp; Poultry</option>
+            <option value="Dessert">Dessert</option>
+            <option value="Drinks">Drinks</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="fServings">Servings</label>
+          <input class="input" id="fServings" name="servings" type="number" min="1" max="50" step="1" required placeholder="4" value="4">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="fPrep">Prep (min)</label>
+          <input class="input" id="fPrep" name="prep_minutes" type="number" min="0" max="1440" step="1" required placeholder="15" value="15">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="fCook">Cook (min)</label>
+          <input class="input" id="fCook" name="cook_minutes" type="number" min="0" max="1440" step="1" required placeholder="20" value="20">
+        </div>
+
+        <div class="field field-full">
+          <label class="field-label" for="fIngredients">Ingredients (one per line)</label>
+          <textarea class="input textarea" id="fIngredients" name="ingredients" rows="5" required placeholder="500 g potato gnocchi&#10;60 g unsalted butter&#10;12 fresh sage leaves"></textarea>
+        </div>
+
+        <div class="field field-full">
+          <label class="field-label" for="fSteps">Steps (one per line)</label>
+          <textarea class="input textarea" id="fSteps" name="steps" rows="5" required placeholder="Boil salted water and cook gnocchi for 3 minutes until floating.&#10;Brown butter with sage leaves for 2 minutes, then toss together."></textarea>
+        </div>
+
+        <div class="field field-full">
+          <label class="field-label" for="fNote">Source note</label>
+          <input class="input" id="fNote" name="source_note" type="text" maxlength="280" placeholder="Autumn issue, p. 18">
+        </div>
+
+        <div class="field field-full">
+          <label class="check-row" for="fPublic">
+            <input id="fPublic" name="is_public" type="checkbox">
+            <span>Share in community cookbook</span>
+          </label>
+        </div>
+      </div>
+
+      <p class="form-error" id="recipeFormError" role="alert" hidden></p>
+
+      <div class="dialog-foot">
+        <button class="btn btn-ghost" id="recipeCancelBtn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="recipeSubmitBtn" type="submit">Save recipe</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Delete confirmation dialog -->
+  <dialog class="dialog dialog-sm" id="deleteDialog" aria-labelledby="deleteDialogTitle">
+    <div class="dialog-form">
+      <h2 id="deleteDialogTitle">Delete recipe?</h2>
+      <p class="dialog-copy" id="deleteDialogCopy"></p>
+      <div class="dialog-foot">
+        <button class="btn btn-ghost" id="deleteCancelBtn" type="button">Cancel</button>
+        <button class="btn btn-danger" id="deleteConfirmBtn" type="button">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Sign in dialog -->
+  <dialog class="dialog dialog-sm" id="authDialog" aria-labelledby="authDialogTitle">
+    <form class="dialog-form" id="authForm">
+      <div class="dialog-head">
+        <h2 id="authDialogTitle">Sign in to Mise</h2>
+        <button class="btn btn-ghost btn-sm" id="authCloseBtn" type="button" aria-label="Close">Close</button>
+      </div>
+      <div class="field">
+        <label class="field-label" for="authEmail">Email</label>
+        <input class="input" id="authEmail" type="email" autocomplete="email" required placeholder="cook@example.com">
+      </div>
+      <div class="field" id="authCodeWrap" hidden>
+        <label class="field-label" for="authCode">6-digit code</label>
+        <input class="input" id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+      </div>
+      <p class="form-error" id="authError" role="alert" hidden></p>
+      <div class="dialog-foot">
+        <button class="btn btn-primary btn-block" id="authSubmitBtn" type="submit">Send sign-in code</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

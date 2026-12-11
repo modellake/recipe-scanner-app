@@ -1,0 +1,225 @@
+flow 1
+let login = signin(draft: true)
+
+let recipes = table(
+  name: "recipes",
+  label: "Recipes",
+  columns: {
+    title: text(required: true, max: 140),
+    cuisine: enum(options: ["Everyday", "Baking", "Pasta & Grains", "Soups & Stews", "Salads & Veg", "Seafood", "Meat & Poultry", "Dessert", "Drinks", "Other"]),
+    servings: number(min: 1, max: 50),
+    prep_minutes: number(min: 0, max: 1440),
+    cook_minutes: number(min: 0, max: 1440),
+    ingredients: text(required: true, max: 8000),
+    steps: text(required: true, max: 10000),
+    source_note: text(max: 280),
+    photo: file(accept: ["image/*"]),
+    is_public: checkbox(defaultValue: false)
+  },
+  access: {rows: [creator]}
+)
+
+let scan_recipe = command(
+  name: "scan-recipe",
+  inputs: {
+    photo: file(required: true, accept: ["image/*"]),
+    source_note: type(recipes.source_note),
+    is_public: type(recipes.is_public)
+  },
+  outputs: {
+    id: reference(table: recipes),
+    title: type(recipes.title),
+    cuisine: type(recipes.cuisine),
+    servings: type(recipes.servings),
+    prep_minutes: type(recipes.prep_minutes),
+    cook_minutes: type(recipes.cook_minutes),
+    ingredients: type(recipes.ingredients),
+    steps: type(recipes.steps),
+    source_note: type(recipes.source_note),
+    photo: type(recipes.photo),
+    is_public: type(recipes.is_public)
+  },
+  access: {call: signedIn},
+  rateLimit: {per: visitor, max: 10, every: minute}
+) do
+  let extracted = input |> ai(
+    instruction: "Read the recipe shown in the attached cookbook page, handwritten card, or screenshot. Extract a clean title, pick the closest cuisine category, estimate integer servings (1-50, default 4 if unstated), prep_minutes (integer >= 0), cook_minutes (integer >= 0), ingredients as plain text with one ingredient per line (preserving exact quantities and units, no bullet characters), steps as plain text with one concise numbered-free step per line, and a brief source_note under 200 characters (preserving the user's source_note if provided). Never invent unreadable lines; summarize honestly if part of the page is cropped.",
+    outputs: {
+      title: text(),
+      cuisine: enum(options: ["Everyday", "Baking", "Pasta & Grains", "Soups & Stews", "Salads & Veg", "Seafood", "Meat & Poultry", "Dessert", "Drinks", "Other"]),
+      servings: number(),
+      prep_minutes: number(),
+      cook_minutes: number(),
+      ingredients: text(),
+      steps: text(),
+      source_note: text()
+    }
+  )
+  let saved = insert(table: recipes, set: {
+    title: extracted.title,
+    cuisine: extracted.cuisine,
+    servings: extracted.servings,
+    prep_minutes: extracted.prep_minutes,
+    cook_minutes: extracted.cook_minutes,
+    ingredients: extracted.ingredients,
+    steps: extracted.steps,
+    source_note: extracted.source_note,
+    photo: input.photo,
+    is_public: input.is_public
+  })
+  return saved
+end
+
+let create_recipe = command(
+  name: "create-recipe",
+  inputs: {
+    title: type(recipes.title),
+    cuisine: type(recipes.cuisine),
+    servings: type(recipes.servings),
+    prep_minutes: type(recipes.prep_minutes),
+    cook_minutes: type(recipes.cook_minutes),
+    ingredients: type(recipes.ingredients),
+    steps: type(recipes.steps),
+    source_note: type(recipes.source_note),
+    is_public: type(recipes.is_public)
+  },
+  outputs: {
+    id: reference(table: recipes),
+    title: type(recipes.title),
+    cuisine: type(recipes.cuisine),
+    servings: type(recipes.servings),
+    prep_minutes: type(recipes.prep_minutes),
+    cook_minutes: type(recipes.cook_minutes),
+    ingredients: type(recipes.ingredients),
+    steps: type(recipes.steps),
+    source_note: type(recipes.source_note),
+    is_public: type(recipes.is_public)
+  },
+  access: {call: signedIn}
+) do
+  let saved = insert(table: recipes, set: {
+    title: input.title,
+    cuisine: input.cuisine,
+    servings: input.servings,
+    prep_minutes: input.prep_minutes,
+    cook_minutes: input.cook_minutes,
+    ingredients: input.ingredients,
+    steps: input.steps,
+    source_note: input.source_note,
+    is_public: input.is_public
+  })
+  return saved
+end
+
+let update_recipe = command(
+  name: "update-recipe",
+  inputs: {
+    recordId: reference(table: recipes),
+    title: type(recipes.title),
+    cuisine: type(recipes.cuisine),
+    servings: type(recipes.servings),
+    prep_minutes: type(recipes.prep_minutes),
+    cook_minutes: type(recipes.cook_minutes),
+    ingredients: type(recipes.ingredients),
+    steps: type(recipes.steps),
+    source_note: type(recipes.source_note),
+    is_public: type(recipes.is_public)
+  },
+  outputs: {
+    id: reference(table: recipes),
+    title: type(recipes.title),
+    cuisine: type(recipes.cuisine),
+    servings: type(recipes.servings),
+    prep_minutes: type(recipes.prep_minutes),
+    cook_minutes: type(recipes.cook_minutes),
+    ingredients: type(recipes.ingredients),
+    steps: type(recipes.steps),
+    source_note: type(recipes.source_note),
+    is_public: type(recipes.is_public)
+  },
+  access: {call: signedIn, edits: [creator]}
+) do
+  let saved = patch(table: recipes, recordId: input.recordId, set: {
+    title: input.title,
+    cuisine: input.cuisine,
+    servings: input.servings,
+    prep_minutes: input.prep_minutes,
+    cook_minutes: input.cook_minutes,
+    ingredients: input.ingredients,
+    steps: input.steps,
+    source_note: input.source_note,
+    is_public: input.is_public
+  })
+  return saved
+end
+
+let delete_recipe = command(
+  name: "delete-recipe",
+  inputs: {recordId: reference(table: recipes)},
+  access: {call: signedIn, edits: [creator]}
+) do
+  delete(table: recipes, recordId: input.recordId)
+end
+
+let my_recipes = view(name: "my-recipes", access: {read: signedIn}) do
+  recipes |> sort(by: [{column: createdAt, direction: desc}]) |> select(columns: [id, title, cuisine, servings, prep_minutes, cook_minutes, ingredients, steps, source_note, photo, is_public, createdAt])
+end
+
+let public_recipes = view(name: "public-recipes", access: {read: public}) do
+  recipes |> filter(where: is_public == true) |> sort(by: [{column: createdAt, direction: desc}]) |> select(columns: [id, title, cuisine, servings, prep_minutes, cook_minutes, ingredients, steps, source_note, photo, createdAt])
+end
+
+scenario(name: "scan-and-member-isolation") do
+  recordAnswer(step: scan_recipe.extracted, value: {
+    title: "Swedish Cardamom Buns",
+    cuisine: "Baking",
+    servings: 12,
+    prep_minutes: 35,
+    cook_minutes: 14,
+    ingredients: "250 ml whole milk\n100 g unsalted butter\n500 g bread flour\n2 tsp freshly ground cardamom",
+    steps: "Warm the milk and melt the butter until lukewarm.\nKnead in flour and cardamom for 8 minutes until elastic.\nBake at 220 C for 14 minutes until golden.",
+    source_note: "Scanned from Stockholm bakery notebook"
+  })
+  let scanned = call(command: scan_recipe, as: signedIn(user: "alice@example.test"), inputs: {
+    photo: {fixture: "photo.png"},
+    source_note: "Stockholm bakery notebook",
+    is_public: false
+  })
+  expect(scanned.record.title == "Swedish Cardamom Buns")
+  expect(scanned.record.servings == 12)
+  let manual = call(command: create_recipe, as: signedIn(user: "alice@example.test"), inputs: {
+    title: "Quick Miso Broth",
+    cuisine: "Soups & Stews",
+    servings: 2,
+    prep_minutes: 5,
+    cook_minutes: 10,
+    ingredients: "500 ml dashi\n2 tbsp white miso\n100 g silken tofu",
+    steps: "Simmer dashi gently for 5 minutes.\nWhisk in miso off the heat and add cubed tofu.",
+    source_note: "Weeknight staple",
+    is_public: true
+  })
+  expect(manual.record.is_public == true)
+  let aliceList = read(view: my_recipes, as: signedIn(user: "alice@example.test"))
+  expect(aliceList.total == 2)
+  let bobList = read(view: my_recipes, as: signedIn(user: "bob@example.test"))
+  expect(bobList.total == 0)
+  let publicList = read(view: public_recipes)
+  expect(publicList.total == 1)
+  expectRefusal(status: 403, code: "wrong_owner") do
+    call(command: delete_recipe, as: signedIn(user: "bob@example.test"), inputs: {recordId: scanned.recordId})
+  end
+  expectRefusal(status: 403, code: "wrong_owner") do
+    call(command: update_recipe, as: signedIn(user: "bob@example.test"), inputs: {
+      recordId: scanned.recordId,
+      title: "Hijacked",
+      cuisine: "Other",
+      servings: 4,
+      prep_minutes: 5,
+      cook_minutes: 5,
+      ingredients: "salt",
+      steps: "stir",
+      source_note: "",
+      is_public: true
+    })
+  end
+end
